@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+<title>Amazon Fires · VIIRS High-Confidence Time Series</title>
+
+<!-- Base map (open-source, no API token required) -->
+<link href="https://unpkg.com/maplibre-gl@^5.0.0/dist/maplibre-gl.css" rel="stylesheet" />
+<script src="https://unpkg.com/maplibre-gl@^5.0.0/dist/maplibre-gl.js"></script>
+<!-- deck.gl standalone scripting bundle (core + layers + extensions) -->
+<script src="https://unpkg.com/deck.gl@^9.0.0/dist.min.js"></script>
+
+<style>
+  :root {
+    --bg: #0b0a0e;
+    --panel: rgba(15, 13, 19, 0.84);
+    --hairline: rgba(255, 176, 120, 0.16);
+    --hairline-soft: rgba(255, 255, 255, 0.08);
+    --text: #f3efe9;
+    --muted: #9b948b;
+    --muted-2: #6f6a65;
+    --ember: #ff6a2b;
+    --ember-dim: #b8431a;
+    --hot: #ffd24a;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); overflow: hidden; }
+  #map { position: absolute; inset: 0; }
+  canvas { outline: none; }
+
+  /* ---- Top-left: title + the signature ticking date readout ---- */
+  #headline {
+    position: absolute; top: 22px; left: 24px; z-index: 5;
+    pointer-events: none; user-select: none;
+  }
+  #eyebrow {
+    font-size: 11px; letter-spacing: 0.22em; text-transform: uppercase;
+    color: var(--muted); font-weight: 600; margin-bottom: 6px;
+  }
+  #eyebrow .dot { color: var(--ember); }
+  #date-readout {
+    font-family: var(--mono);
+    font-size: clamp(30px, 5.2vw, 52px);
+    font-weight: 600; line-height: 1; letter-spacing: -0.01em;
+    color: var(--text);
+    text-shadow: 0 0 22px rgba(255, 106, 43, 0.28);
+  }
+  #date-sub {
+    font-family: var(--mono);
+    font-size: 12px; color: var(--muted); margin-top: 8px; letter-spacing: 0.04em;
+  }
+  #date-sub b { color: var(--hot); font-weight: 600; }
+
+  /* ---- Legend (top-right) ---- */
+  #legend {
+    position: absolute; top: 22px; right: 24px; z-index: 5;
+    background: var(--panel); backdrop-filter: blur(10px);
+    border: 1px solid var(--hairline-soft); border-radius: 12px;
+    padding: 14px 16px; min-width: 190px;
+    box-shadow: 0 8px 30px rgba(0,0,0,0.45);
+  }
+  #legend h4 { margin: 0 0 10px; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .ramp { height: 9px; border-radius: 5px; margin-bottom: 6px;
+    background: linear-gradient(90deg, #5c1500 0%, #c43a0e 40%, #ff6a2b 70%, #ffd24a 100%); }
+  .ramp-labels { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; color: var(--muted); }
+  #legend .note { margin-top: 12px; font-size: 11px; color: var(--muted); line-height: 1.5; }
+  #legend .note b { color: var(--text); font-weight: 600; }
+
+  /* ---- Bottom control bar ---- */
+  #controls {
+    position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%);
+    z-index: 5; width: min(880px, calc(100vw - 40px));
+    background: var(--panel); backdrop-filter: blur(12px);
+    border: 1px solid var(--hairline); border-radius: 16px;
+    padding: 16px 20px 18px;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.5);
+  }
+  .row { display: flex; align-items: center; gap: 16px; }
+  .row + .row { margin-top: 14px; }
+
+  #play {
+    flex: 0 0 auto; width: 46px; height: 46px; border-radius: 50%;
+    border: 1px solid var(--hairline); background: rgba(255,106,43,0.12);
+    color: var(--ember); cursor: pointer; display: grid; place-items: center;
+    transition: background .15s ease, transform .1s ease;
+  }
+  #play:hover { background: rgba(255,106,43,0.22); }
+  #play:active { transform: scale(0.95); }
+  #play svg { width: 18px; height: 18px; fill: var(--ember); }
+
+  /* timeline scrubber */
+  #scrub-wrap { flex: 1; }
+  .scrub-meta { display: flex; justify-content: space-between; font-family: var(--mono);
+    font-size: 11px; color: var(--muted); margin-bottom: 7px; }
+  .scrub-meta .count b { color: var(--hot); }
+
+  input[type=range] {
+    -webkit-appearance: none; appearance: none; width: 100%; height: 4px;
+    background: rgba(255,255,255,0.12); border-radius: 4px; outline: none; cursor: pointer; margin: 0;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none; width: 16px; height: 16px; border-radius: 50%;
+    background: var(--ember); border: 2px solid #1a1014; cursor: pointer;
+    box-shadow: 0 0 10px rgba(255,106,43,0.6);
+  }
+  input[type=range]::-moz-range-thumb {
+    width: 16px; height: 16px; border-radius: 50%; background: var(--ember);
+    border: 2px solid #1a1014; cursor: pointer; box-shadow: 0 0 10px rgba(255,106,43,0.6);
+  }
+  #scrub { height: 6px; }
+  #scrub::-webkit-slider-thumb { width: 18px; height: 18px; }
+
+  .ctrl { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
+  .ctrl label { font-size: 11px; color: var(--muted); letter-spacing: 0.04em; white-space: nowrap; }
+  .ctrl .val { font-family: var(--mono); font-size: 11px; color: var(--text); min-width: 44px; text-align: right; }
+  .ctrl input[type=range] { width: 92px; }
+
+  .seg { display: inline-flex; border: 1px solid var(--hairline-soft); border-radius: 8px; overflow: hidden; }
+  .seg button { background: transparent; color: var(--muted); border: 0; padding: 5px 10px;
+    font-family: var(--mono); font-size: 11px; cursor: pointer; }
+  .seg button.active { background: rgba(255,106,43,0.18); color: var(--ember); }
+
+  /* data loader (bottom-left, quiet) */
+  #data-bar {
+    position: absolute; left: 24px; bottom: 22px; z-index: 5;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .pill {
+    background: var(--panel); backdrop-filter: blur(10px);
+    border: 1px solid var(--hairline-soft); border-radius: 10px;
+    padding: 9px 13px; font-size: 12px; color: var(--muted); cursor: pointer;
+    transition: border-color .15s ease, color .15s ease;
+  }
+  .pill:hover { border-color: var(--hairline); color: var(--text); }
+  .pill b { color: var(--text); font-weight: 600; }
+  #status { font-family: var(--mono); font-size: 11px; color: var(--muted-2); max-width: 320px; }
+  #status.warn { color: var(--ember); }
+
+  /* loading veil */
+  #veil { position: absolute; inset: 0; z-index: 10; display: grid; place-items: center;
+    background: var(--bg); transition: opacity .5s ease; }
+  #veil .spark { font-family: var(--mono); color: var(--muted); font-size: 13px; letter-spacing: 0.1em; }
+  #veil.hidden { opacity: 0; pointer-events: none; }
+
+  @media (max-width: 640px) {
+    #legend { display: none; }
+    .row { flex-wrap: wrap; gap: 12px; }
+    .ctrl input[type=range] { width: 70px; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+  <div id="map"></div>
+
+  <div id="headline">
+    <div id="eyebrow"><span class="dot">●</span>&nbsp; Amazon Basin · VIIRS active fire (high confidence)</div>
+    <div id="date-readout">——</div>
+    <div id="date-sub">Window: <b id="win-label">14 d</b> · <span id="range-label"></span></div>
+  </div>
+
+  <div id="legend">
+    <h4>Detection age in window</h4>
+    <div class="ramp"></div>
+    <div class="ramp-labels"><span>older</span><span>newest</span></div>
+    <div class="note"><b>375 m</b> VIIRS pixels (S-NPP / NOAA-20/21). Brighter clusters indicate denser concurrent burning.</div>
+  </div>
+
+  <div id="data-bar">
+    <label class="pill" for="file"><b>Load FIRMS CSV</b> &nbsp;↑</label>
+    <input id="file" type="file" accept=".csv,text/csv" style="display:none" />
+    <span id="status">Showing synthetic demo data — load your VIIRS export to replace it.</span>
+  </div>
+
+  <div id="controls">
+    <div class="row">
+      <button id="play" aria-label="Play / pause">
+        <svg id="play-icon" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+      </button>
+      <div id="scrub-wrap">
+        <div class="scrub-meta">
+          <span id="scrub-start">—</span>
+          <span class="count"><b id="visible-count">0</b> detections visible</span>
+          <span id="scrub-end">—</span>
+        </div>
+        <input id="scrub" type="range" min="0" max="1000" value="0" />
+      </div>
+    </div>
+    <div class="row">
+      <div class="ctrl">
+        <label>Window</label>
+        <input id="window" type="range" min="3" max="90" value="14" />
+        <span class="val" id="window-val">14 d</span>
+      </div>
+      <div class="ctrl">
+        <label>Speed</label>
+        <input id="speed" type="range" min="1" max="60" value="14" />
+        <span class="val" id="speed-val">14 d/s</span>
+      </div>
+      <div class="ctrl">
+        <label>Point size</label>
+        <input id="size" type="range" min="1" max="8" value="2" step="0.5" />
+        <span class="val" id="size-val">2.0</span>
+      </div>
+      <div class="ctrl" style="margin-left:auto">
+        <span class="seg" id="basemap-seg">
+          <button data-style="dark" class="active">Dark</button>
+          <button data-style="satellite">Terrain</button>
+        </span>
+      </div>
+    </div>
+  </div>
+
+  <div id="veil"><div class="spark">Igniting the GPU…</div></div>
+
+<script>
+/* ============================================================================
+   Amazon Fires — VIIRS high-confidence time series
+   Architecture: all detections are packed into typed arrays and uploaded to the
+   GPU once. Animation only changes a numeric filter range each frame
+   (DataFilterExtension), so scrubbing across millions of points stays smooth.
+   Time is encoded as an integer "day index" (days since the dataset start) to
+   keep values small and safe for the 32-bit float GPU filter.
+============================================================================ */
+
+const {DeckGL, ScatterplotLayer, DataFilterExtension} = deck;
+
+const BASEMAPS = {
+  dark: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
+  satellite: 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json'
+};
+
+// ---- Color ramp: detection age within the visible window (older -> hot) ----
+// Sampled to a small lookup table; applied per-point each frame is too costly,
+// so we instead color statically by season intensity (computed once at load)
+// and let the sliding window + softness create the temporal fade.
+const SEASON_RAMP = [
+  [92, 21, 0], [150, 42, 8], [196, 58, 14], [255, 106, 43], [255, 168, 70], [255, 210, 74]
+];
+function seasonColor(t) { // t in [0,1]
+  const x = Math.max(0, Math.min(0.999, t)) * (SEASON_RAMP.length - 1);
+  const i = Math.floor(x), f = x - i;
+  const a = SEASON_RAMP[i], b = SEASON_RAMP[i + 1] || a;
+  return [
+    Math.round(a[0] + (b[0] - a[0]) * f),
+    Math.round(a[1] + (b[1] - a[1]) * f),
+    Math.round(a[2] + (b[2] - a[2]) * f)
+  ];
+}
+
+// ---- Global dataset state (typed arrays = the fast path) ----
+let DATA = null;            // { positions:Float32Array, days:Float32Array, colors:Uint8Array, length, startDate, dayCount }
+let playhead = 0;           // current day index (float, leading edge of window)
+let windowDays = 14;
+let speed = 14;             // days advanced per real second
+let pointSize = 2.0;
+let playing = true;
+let visibleCount = 0;
+
+const MS_DAY = 86400000;
+const fmt = new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'short', day: '2-digit' });
+const fmtShort = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
+
+function dayToDate(start, dayIdx) { return new Date(start.getTime() + dayIdx * MS_DAY); }
+
+/* ----------------------------------------------------------------------------
+   Synthetic Amazon demo data — clearly labeled, so the tool works on open.
+   Concentrated along the "arc of deforestation" with Aug–Oct seasonality,
+   2021–2024. Replace by loading a real FIRMS CSV.
+---------------------------------------------------------------------------- */
+function buildDemoData() {
+  // Burn hotspots: [lon, lat, weight] across Pará, Mato Grosso, Rondônia, Amazonas
+  const hubs = [
+    [-55.4, -7.1, 1.0], [-52.2, -3.2, 0.8], [-63.9, -8.8, 0.95], [-54.9, -12.6, 0.9],
+    [-59.9, -7.2, 0.6], [-50.0, -5.5, 0.55], [-61.0, -10.5, 0.7], [-57.5, -10.0, 0.65],
+    [-49.5, -8.5, 0.5], [-66.0, -9.5, 0.45], [-56.0, -4.5, 0.5], [-51.0, -10.5, 0.55]
+  ];
+  const N = 42000;
+  const start = new Date(Date.UTC(2021, 0, 1));
+  const years = 4;
+  const dayCount = years * 365;
+
+  const positions = new Float32Array(N * 2);
+  const days = new Float32Array(N);
+  const colors = new Uint8Array(N * 3);
+
+  let totalW = hubs.reduce((s, h) => s + h[2], 0);
+  for (let i = 0; i < N; i++) {
+    // pick a hub by weight
+    let r = Math.random() * totalW, h = hubs[0];
+    for (const cand of hubs) { r -= cand[2]; if (r <= 0) { h = cand; break; } }
+    // scatter around hub
+    const spread = 1.4 + Math.random() * 1.8;
+    const lon = h[0] + (Math.random() - 0.5) * spread + (Math.random() - 0.5) * 0.4;
+    const lat = h[1] + (Math.random() - 0.5) * spread * 0.8 + (Math.random() - 0.5) * 0.4;
+    positions[i * 2] = lon;
+    positions[i * 2 + 1] = lat;
+
+    // seasonal day-of-year: peak ~ day 245 (early Sep), gaussian-ish around dry season
+    const yr = Math.floor(Math.random() * years);
+    let doy;
+    do {
+      doy = 245 + (gaussian() * 38);
+    } while (doy < 150 || doy > 330);
+    const dayIdx = yr * 365 + Math.round(doy);
+    days[i] = dayIdx;
+
+    // color by seasonal intensity (peak burning = hotter)
+    const intensity = Math.exp(-Math.pow((doy - 252) / 42, 2));
+    const c = seasonColor(0.25 + intensity * 0.75);
+    colors[i * 3] = c[0]; colors[i * 3 + 1] = c[1]; colors[i * 3 + 2] = c[2];
+  }
+
+  return { positions, days, colors, length: N, startDate: start, dayCount };
+}
+function gaussian() { // Box–Muller
+  let u = 0, v = 0;
+  while (u === 0) u = Math.random();
+  while (v === 0) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+/* ----------------------------------------------------------------------------
+   Deck.gl setup
+---------------------------------------------------------------------------- */
+let deckgl;
+function initDeck() {
+  deckgl = new DeckGL({
+    container: 'map',
+    mapStyle: BASEMAPS.dark,
+    initialViewState: { longitude: -58.5, latitude: -7.5, zoom: 4.1, pitch: 0, bearing: 0 },
+    controller: true,
+    layers: []
+  });
+}
+
+function buildLayer() {
+  if (!DATA) return null;
+  const start = playhead - windowDays;
+  return new ScatterplotLayer({
+    id: 'fires',
+    data: {
+      length: DATA.length,
+      attributes: {
+        getPosition: { value: DATA.positions, size: 2 },
+        getFilterValue: { value: DATA.days, size: 1 },
+        getFillColor: { value: DATA.colors, size: 3, normalized: false }
+      }
+    },
+    radiusUnits: 'pixels',
+    getRadius: 1,
+    radiusMinPixels: pointSize,
+    radiusMaxPixels: pointSize + 1.5,
+    opacity: 0.85,
+    stroked: false,
+    // GPU time filter: only points whose day is within [start, playhead] show,
+    // with a soft fade at the trailing edge => moving "fire front" effect.
+    filterRange: [start, playhead],
+    filterSoftness: 0.85,
+    extensions: [new DataFilterExtension({ filterSize: 1, countItems: true })],
+    onFilteredItemsChange: (evt) => {
+      if (evt && typeof evt.count === 'number') {
+        visibleCount = evt.count;
+        document.getElementById('visible-count').textContent = visibleCount.toLocaleString();
+      }
+    },
+    updateTriggers: {}
+  });
+}
+
+function render() {
+  if (!deckgl || !DATA) return;
+  deckgl.setProps({ layers: [buildLayer()] });
+  updateReadouts();
+}
+
+function updateReadouts() {
+  if (!DATA) return;
+  const d = dayToDate(DATA.startDate, Math.round(playhead));
+  document.getElementById('date-readout').textContent = fmt.format(d).replace(',', '');
+  const ws = dayToDate(DATA.startDate, Math.round(playhead - windowDays));
+  document.getElementById('range-label').textContent =
+    fmtShort.format(ws) + ' → ' + fmtShort.format(d);
+  document.getElementById('win-label').textContent = windowDays + ' d';
+  document.getElementById('scrub-start').textContent = fmtShort.format(dayToDate(DATA.startDate, 0));
+  document.getElementById('scrub-end').textContent = fmtShort.format(dayToDate(DATA.startDate, DATA.dayCount));
+  const scrub = document.getElementById('scrub');
+  scrub.value = String((playhead / DATA.dayCount) * 1000);
+}
+
+/* ----------------------------------------------------------------------------
+   Animation loop — advances the playhead; only a filter range changes per frame
+---------------------------------------------------------------------------- */
+let lastTs = 0;
+function tick(ts) {
+  if (!lastTs) lastTs = ts;
+  const dt = (ts - lastTs) / 1000;
+  lastTs = ts;
+  if (playing && DATA) {
+    playhead += speed * dt;
+    if (playhead > DATA.dayCount + windowDays) playhead = 0; // loop
+    render();
+  }
+  requestAnimationFrame(tick);
+}
+
+/* ----------------------------------------------------------------------------
+   FIRMS CSV loader
+   Expects VIIRS columns: latitude, longitude, acq_date (YYYY-MM-DD), confidence.
+   Keeps only confidence == 'h' (high). Parsed straight into typed arrays.
+---------------------------------------------------------------------------- */
+function parseFIRMS(text) {
+  const lines = text.split(/\r?\n/);
+  const header = lines[0].split(',').map(s => s.trim().toLowerCase());
+  const iLat = header.indexOf('latitude');
+  const iLon = header.indexOf('longitude');
+  const iDate = header.indexOf('acq_date');
+  const iConf = header.indexOf('confidence');
+  if (iLat < 0 || iLon < 0 || iDate < 0) {
+    throw new Error('CSV must include latitude, longitude, acq_date columns.');
+  }
+
+  // first pass: collect valid rows + min date
+  const lats = [], lons = [], dates = [];
+  let minTime = Infinity, maxTime = -Infinity;
+  for (let i = 1; i < lines.length; i++) {
+    const ln = lines[i];
+    if (!ln) continue;
+    const c = ln.split(',');
+    if (iConf >= 0) {
+      const conf = (c[iConf] || '').trim().toLowerCase();
+      // VIIRS uses l/n/h; MODIS uses 0-100. Accept 'h' or numeric >= 80.
+      if (conf !== 'h' && !(parseFloat(conf) >= 80)) continue;
+    }
+    const lat = parseFloat(c[iLat]), lon = parseFloat(c[iLon]);
+    if (!isFinite(lat) || !isFinite(lon)) continue;
+    const t = Date.parse((c[iDate] || '').trim() + 'T00:00:00Z');
+    if (!isFinite(t)) continue;
+    lats.push(lat); lons.push(lon); dates.push(t);
+    if (t < minTime) minTime = t;
+    if (t > maxTime) maxTime = t;
+  }
+  const N = lats.length;
+  if (N === 0) throw new Error('No high-confidence rows found.');
+
+  const start = new Date(minTime);
+  const dayCount = Math.ceil((maxTime - minTime) / MS_DAY) + 1;
+  const positions = new Float32Array(N * 2);
+  const days = new Float32Array(N);
+  const colors = new Uint8Array(N * 3);
+  for (let i = 0; i < N; i++) {
+    positions[i * 2] = lons[i];
+    positions[i * 2 + 1] = lats[i];
+    const dayIdx = Math.round((dates[i] - minTime) / MS_DAY);
+    days[i] = dayIdx;
+    const doy = (dayIdx % 365);
+    const intensity = Math.exp(-Math.pow((doy - 252) / 50, 2));
+    const col = seasonColor(0.3 + intensity * 0.7);
+    colors[i * 3] = col[0]; colors[i * 3 + 1] = col[1]; colors[i * 3 + 2] = col[2];
+  }
+  return { positions, days, colors, length: N, startDate: start, dayCount };
+}
+
+function loadDataset(ds, label) {
+  DATA = ds;
+  playhead = 0;
+  windowDays = parseInt(document.getElementById('window').value, 10);
+  document.getElementById('status').textContent = label;
+  document.getElementById('status').classList.remove('warn');
+  // recenter on data extent
+  if (ds.length) {
+    let sx = 0, sy = 0;
+    const step = Math.max(1, Math.floor(ds.length / 5000));
+    let n = 0;
+    for (let i = 0; i < ds.length; i += step) { sx += ds.positions[i*2]; sy += ds.positions[i*2+1]; n++; }
+    deckgl.setProps({ initialViewState: { longitude: sx/n, latitude: sy/n, zoom: 4.1 } });
+  }
+  render();
+}
+
+/* ----------------------------------------------------------------------------
+   Optional fast path: load pre-packed binary produced by prepare_firms.py.
+   Use by hosting the files and opening: index.html?data=manifest.json
+   This skips CSV parsing entirely — positions/days arrive as typed arrays.
+---------------------------------------------------------------------------- */
+async function loadBinary(manifestUrl) {
+  const base = manifestUrl.replace(/[^/]*$/, '');
+  const manifest = await (await fetch(manifestUrl)).json();
+  const posBuf = await (await fetch(base + manifest.positions)).arrayBuffer();
+  const dayBuf = await (await fetch(base + manifest.days)).arrayBuffer();
+  const positions = new Float32Array(posBuf);
+  const dayRaw = new Uint16Array(dayBuf);
+  const N = dayRaw.length;
+  const days = new Float32Array(N);
+  const colors = new Uint8Array(N * 3);
+  for (let i = 0; i < N; i++) {
+    days[i] = dayRaw[i];
+    const doy = dayRaw[i] % 365;
+    const intensity = Math.exp(-Math.pow((doy - 252) / 50, 2));
+    const c = seasonColor(0.3 + intensity * 0.7);
+    colors[i*3] = c[0]; colors[i*3+1] = c[1]; colors[i*3+2] = c[2];
+  }
+  return {
+    positions, days, colors, length: N,
+    startDate: new Date(manifest.start_date + 'T00:00:00Z'),
+    dayCount: manifest.day_count
+  };
+}
+
+/* ----------------------------------------------------------------------------
+   Wire up UI
+---------------------------------------------------------------------------- */
+function wireControls() {
+  const playBtn = document.getElementById('play');
+  const playIcon = document.getElementById('play-icon');
+  playBtn.addEventListener('click', () => {
+    playing = !playing;
+    playIcon.innerHTML = playing
+      ? '<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>'   // pause
+      : '<path d="M8 5v14l11-7z"/>';               // play
+    lastTs = 0;
+  });
+  // start in playing state -> show pause icon
+  playIcon.innerHTML = '<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>';
+
+  document.getElementById('scrub').addEventListener('input', (e) => {
+    if (!DATA) return;
+    playhead = (parseFloat(e.target.value) / 1000) * DATA.dayCount;
+    render();
+  });
+  const win = document.getElementById('window');
+  win.addEventListener('input', (e) => {
+    windowDays = parseInt(e.target.value, 10);
+    document.getElementById('window-val').textContent = windowDays + ' d';
+    render();
+  });
+  const spd = document.getElementById('speed');
+  spd.addEventListener('input', (e) => {
+    speed = parseInt(e.target.value, 10);
+    document.getElementById('speed-val').textContent = speed + ' d/s';
+  });
+  const sz = document.getElementById('size');
+  sz.addEventListener('input', (e) => {
+    pointSize = parseFloat(e.target.value);
+    document.getElementById('size-val').textContent = pointSize.toFixed(1);
+    render();
+  });
+
+  document.getElementById('basemap-seg').addEventListener('click', (e) => {
+    const btn = e.target.closest('button'); if (!btn) return;
+    document.querySelectorAll('#basemap-seg button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    deckgl.setProps({ mapStyle: BASEMAPS[btn.dataset.style] });
+  });
+
+  const fileInput = document.getElementById('file');
+  fileInput.addEventListener('change', (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const status = document.getElementById('status');
+    status.textContent = 'Parsing ' + f.name + '…';
+    status.classList.remove('warn');
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const ds = parseFIRMS(reader.result);
+        loadDataset(ds, ds.length.toLocaleString() + ' high-confidence detections · ' + f.name);
+      } catch (err) {
+        status.textContent = 'Could not read file: ' + err.message;
+        status.classList.add('warn');
+      }
+    };
+    reader.readAsText(f);
+  });
+}
+
+/* ----------------------------------------------------------------------------
+   Boot
+---------------------------------------------------------------------------- */
+window.addEventListener('load', () => {
+  initDeck();
+  wireControls();
+  const params = new URLSearchParams(location.search);
+  const dataUrl = params.get('data');
+  const finishBoot = () => {
+    requestAnimationFrame(tick);
+    const veil = document.getElementById('veil');
+    veil.classList.add('hidden');
+    setTimeout(() => veil.remove(), 600);
+  };
+  if (dataUrl) {
+    loadBinary(dataUrl)
+      .then(ds => {
+        loadDataset(ds, ds.length.toLocaleString() + ' high-confidence detections (pre-packed)');
+        finishBoot();
+      })
+      .catch(err => {
+        document.getElementById('status').textContent = 'Could not load ' + dataUrl + ': ' + err.message + ' — showing demo data.';
+        document.getElementById('status').classList.add('warn');
+        DATA = buildDemoData(); playhead = 0; render(); finishBoot();
+      });
+    return;
+  }
+  // default: synthetic demo so the tool works on open
+  setTimeout(() => {
+    DATA = buildDemoData();
+    playhead = 0;
+    render();
+    finishBoot();
+  }, 250);
+});
+</script>
+</body>
+</html>
