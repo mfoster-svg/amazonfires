@@ -164,10 +164,10 @@
   </div>
 
   <div id="legend">
-    <h4>Detection age in window</h4>
+    <h4>Concurrent fire density</h4>
     <div class="ramp"></div>
-    <div class="ramp-labels"><span>older</span><span>newest</span></div>
-    <div class="note"><b>375 m</b> VIIRS pixels (S-NPP / NOAA-20/21). Brighter clusters indicate denser concurrent burning.</div>
+    <div class="ramp-labels"><span>sparse</span><span>dense</span></div>
+    <div class="note"><b>375 m</b> VIIRS pixels (S-NPP / NOAA-20/21). Each glowing point is one high-confidence detection; where many overlap, the map brightens toward yellow-white.</div>
   </div>
 
   <div id="data-bar">
@@ -350,18 +350,29 @@ function buildLayer() {
       length: DATA.length,
       attributes: {
         getPosition: { value: DATA.positions, size: 2 },
-        getFilterValue: { value: DATA.days, size: 1 },
-        getFillColor: { value: DATA.colors, size: 3, normalized: false }
+        getFilterValue: { value: DATA.days, size: 1 }
       }
     },
     radiusUnits: 'pixels',
     getRadius: 1,
     radiusMinPixels: pointSize,
     radiusMaxPixels: pointSize + 1.5,
-    opacity: 0.85,
+    // Single fire color; density is conveyed by additive blending — where many
+    // detections overlap, the colors sum toward bright yellow-white ("hotter").
+    getFillColor: [255, 96, 32],
+    opacity: 0.5,
     stroked: false,
+    parameters: {
+      blend: true,
+      blendColorOperation: 'add',
+      blendColorSrcFactor: 'src-alpha',
+      blendColorDstFactor: 'one',
+      blendAlphaOperation: 'add',
+      blendAlphaSrcFactor: 'one',
+      blendAlphaDstFactor: 'one'
+    },
     // GPU time filter: only points whose day is within [start, playhead] show,
-    // with a soft fade at the trailing edge => moving "fire front" effect.
+    // with a soft fade at the window edges => lively "burning" pulse.
     filterRange: [start, playhead],
     filterSoftness: 0.85,
     extensions: [new DataFilterExtension({ filterSize: 1, countItems: true })],
