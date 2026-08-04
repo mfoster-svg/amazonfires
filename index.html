@@ -256,9 +256,12 @@ function seasonColor(t) { // t in [0,1]
 let DATA = null;            // { positions:Float32Array, days:Float32Array, colors:Uint8Array, length, startDate, dayCount }
 let playhead = 0;           // current day index (float, leading edge of window)
 let windowDays = 14;
+let viewZoom = 4.1;         // initial zoom (overridable via ?zoom=)
+let viewCenter = null;      // {longitude, latitude} overridable via ?center=lon,lat
 let speed = 14;             // days advanced per real second
 let pointSize = 2.0;
 let playing = true;
+let loopMode = true;        // continuous loop vs play-once (set via ?loop=0)
 let visibleCount = 0;
 
 const MS_DAY = 86400000;
@@ -332,7 +335,7 @@ function initDeck() {
   deckgl = new DeckGL({
     container: 'map',
     mapStyle: BASEMAPS.dark,
-    initialViewState: { longitude: -58.5, latitude: -7.5, zoom: 4.1, pitch: 0, bearing: 0 },
+    initialViewState: { longitude: -58.5, latitude: -7.5, zoom: viewZoom, pitch: 0, bearing: 0 },
     controller: true,
     layers: []
   });
@@ -402,7 +405,16 @@ function tick(ts) {
   lastTs = ts;
   if (playing && DATA) {
     playhead += speed * dt;
-    if (playhead > DATA.dayCount + windowDays) playhead = 0; // loop
+    if (playhead > DATA.dayCount + windowDays) {
+      if (loopMode) {
+        playhead = 0; // continuous loop
+      } else {
+        playhead = DATA.dayCount + windowDays; // hold on final frame
+        playing = false;
+        const icon = document.getElementById('play-icon');
+        if (icon) icon.innerHTML = '<path d="M8 5v14l11-7z"/>'; // show play
+      }
+    }
     render();
   }
   requestAnimationFrame(tick);
@@ -471,13 +483,15 @@ function loadDataset(ds, label) {
   windowDays = parseInt(document.getElementById('window').value, 10);
   document.getElementById('status').textContent = label;
   document.getElementById('status').classList.remove('warn');
-  // recenter on data extent
-  if (ds.length) {
+  // recenter: use explicit ?center= if given, else the data centroid
+  if (viewCenter) {
+    deckgl.setProps({ initialViewState: { longitude: viewCenter.longitude, latitude: viewCenter.latitude, zoom: viewZoom } });
+  } else if (ds.length) {
     let sx = 0, sy = 0;
     const step = Math.max(1, Math.floor(ds.length / 5000));
     let n = 0;
     for (let i = 0; i < ds.length; i += step) { sx += ds.positions[i*2]; sy += ds.positions[i*2+1]; n++; }
-    deckgl.setProps({ initialViewState: { longitude: sx/n, latitude: sy/n, zoom: 4.1 } });
+    deckgl.setProps({ initialViewState: { longitude: sx/n, latitude: sy/n, zoom: viewZoom } });
   }
   render();
 }
@@ -581,10 +595,27 @@ function wireControls() {
    Boot
 ---------------------------------------------------------------------------- */
 window.addEventListener('load', () => {
-  initDeck();
-  wireControls();
   const params = new URLSearchParams(location.search);
   const dataUrl = params.get('data');
+  loopMode = params.get('loop') !== '0';            // ?loop=0 -> play once and stop
+  if (params.get('zoom')) viewZoom = parseFloat(params.get('zoom'));   // ?zoom=3.3
+  if (params.get('center')) {                        // ?center=lon,lat
+    const parts = params.get('center').split(',').map(Number);
+    if (parts.length === 2 && parts.every(isFinite)) {
+      viewCenter = { longitude: parts[0], latitude: parts[1] };
+    }
+  }
+  if (params.get('title')) {                         // ?title=... (overrides eyebrow text)
+    const eb = document.getElementById('eyebrow');
+    if (eb) eb.innerHTML = '<span class="dot">●</span>&nbsp; ' + params.get('title');
+  }
+
+  initDeck();
+  wireControls();
+  if (params.get('embed') === '1') {                // ?embed=1 -> hide authoring chrome
+    const bar = document.getElementById('data-bar');
+    if (bar) bar.style.display = 'none';
+  }
   const finishBoot = () => {
     requestAnimationFrame(tick);
     const veil = document.getElementById('veil');

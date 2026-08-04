@@ -1,0 +1,8 @@
+{
+  "length": 1216278,
+  "start_date": "2019-01-01",
+  "end_date": "2026-06-25",
+  "day_count": 2733,
+  "positions": "andes_amazon_fires.positions.bin",
+  "days": "andes_amazon_fires.days.bin"
+}
