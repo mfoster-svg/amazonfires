@@ -60,14 +60,14 @@
     position: absolute; top: 22px; right: 24px; z-index: 5;
     background: var(--panel); backdrop-filter: blur(10px);
     border: 1px solid var(--hairline-soft); border-radius: 12px;
-    padding: 14px 16px; min-width: 190px;
+    padding: 11px 13px; width: 200px;
     box-shadow: 0 8px 30px rgba(0,0,0,0.45);
   }
-  #legend h4 { margin: 0 0 10px; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  #legend h4 { margin: 0 0 8px; font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
   .ramp { height: 9px; border-radius: 5px; margin-bottom: 6px;
     background: linear-gradient(90deg, #5c1500 0%, #c43a0e 40%, #ff6a2b 70%, #ffd24a 100%); }
   .ramp-labels { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; color: var(--muted); }
-  #legend .note { margin-top: 12px; font-size: 11px; color: var(--muted); line-height: 1.5; }
+  #legend .note { margin-top: 10px; font-size: 10px; color: var(--muted); line-height: 1.45; }
   #legend .note b { color: var(--text); font-weight: 600; }
 
   /* ---- Bottom control bar ---- */
@@ -164,10 +164,10 @@
   </div>
 
   <div id="legend">
-    <h4>Concurrent fire density</h4>
+    <h4>Fire density</h4>
     <div class="ramp"></div>
     <div class="ramp-labels"><span>sparse</span><span>dense</span></div>
-    <div class="note"><b>375 m</b> VIIRS pixels (S-NPP / NOAA-20/21). Each glowing point is one high-confidence detection; where many overlap, the map brightens toward yellow-white.</div>
+    <div class="note"><b>375 m</b> VIIRS high-confidence detections. Overlapping points brighten toward yellow-white.</div>
   </div>
 
   <div id="data-bar">
